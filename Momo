@@ -1,0 +1,331 @@
+-- [[ BỌC PCALL TOÀN BỘ SCRIPT ]] --
+pcall(function()
+    
+    -- [[ PHẦN ANTI-BAN GAME ]] --
+    local g = getgenv()
+    local function SecureAntiBan()
+        local mt = getrawmetatable(game)
+        setreadonly(mt, false)
+        local oldNamecall = mt.__namecall
+        
+        mt.__namecall = newcclosure(function(self, ...)
+            local method = getnamecallmethod()
+            local args = {...}
+            
+            -- Chặn các Remote nhạy cảm liên quan đến Anti-Cheat hoặc Logging
+            if not checkcaller() and (method == "FireServer" or method == "InvokeServer") then
+                local remoteName = tostring(self)
+                if remoteName:find("Ban") or remoteName:find("Log") or remoteName:find("AdService") or remoteName:find("Cheat") or remoteName:find("Report") then
+                    return nil
+                end
+            end
+            return oldNamecall(self, unpack(args))
+        end)
+        setreadonly(mt, true)
+    end
+    pcall(SecureAntiBan)
+
+    -- [[ NGUYÊN VĂN SCRIPT GỐC CỦA BẠN ]] --
+    
+    -- [[ TẢI THƯ VIỆN RAYFIELD ]] --
+    local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+
+    -- [[ DỊCH VỤ HỆ THỐNG ]] --
+    local ReplicatedStorage = game:GetService("ReplicatedStorage")
+    local Players = game:GetService("Players")
+    local VirtualUser = game:GetService("VirtualUser")
+    local Lighting = game:GetService("Lighting")
+    local RunService = game:GetService("RunService")
+
+    local player = Players.LocalPlayer
+    local enchantRemote = ReplicatedStorage:WaitForChild("remotes"):WaitForChild("enchantEvent")
+    local fishCaughtRemote = ReplicatedStorage:WaitForChild("remotes"):WaitForChild("fishCaught")
+    local sellRemote = ReplicatedStorage:WaitForChild("remotes"):WaitForChild("sellFishItem")
+
+    -- Biến điều khiển
+    local isActive = false
+    local isAutoSellFishEnabled = false
+    local isAutoSellBooksEnabled = false
+    local isSpamPageEnabled = false 
+    local isSpamBookEnabled = false
+    local farmSpeed = 10 
+    local farmRadius = 20
+    local angle = 0
+    local sellFishDelay = 2
+    local sellBookDelay = 0.5
+    local CleaningEnabled = false
+
+    -- Danh sách vật phẩm cá
+    local sellItems = {
+        {"Page", true}, {"Page", false}, {"DarkKey", true}, {"GoldenTooth", true},
+        {"OldBoot", true}, {"FishGrey", true}, {"FishBlue", true}, {"FishGold", true},
+        {"FishCyan", true}, {"StarfishBrown", true}, {"StarfishBlue", true}, {"StarfishPurple", true},
+        {"CHARM/Charm/Rare", true}, {"CHARM/Charm/Common", true}, {"CHARM/Ultimate Charm/Epic", true},
+        {"CHARM/Super Charm/Rare", true}, {"CHARM/Super Charm/Epic", true},
+        {"CHARM/Ultimate Charm/Legendary", true}
+    }
+
+    -- [[ KHỞI TẠO WINDOW ]] --
+    local Window = Rayfield:CreateWindow({
+       Name = "PIXEL BLADE",
+       LoadingTitle = "Đang khởi chạy hệ thống ...",
+       LoadingSubtitle = "by mind05",
+       ConfigurationSaving = { Enabled = false },
+    })
+
+    -- [[ TẠO FRAME TRẮNG (WHITE SCREEN) ]] --
+    local whiteScreenGui = Instance.new("ScreenGui", player.PlayerGui)
+    whiteScreenGui.IgnoreGuiInset = true
+    whiteScreenGui.DisplayOrder = 99999
+    local whiteFrame = Instance.new("Frame", whiteScreenGui)
+    whiteFrame.Size = UDim2.new(1, 0, 1, 0)
+    whiteFrame.BackgroundColor3 = Color3.new(1, 1, 1)
+    whiteFrame.Visible = false
+
+    -- [[ HÀM TỐI ƯU HÓA ]] --
+    local function KillRac(obj)
+        if CleaningEnabled then
+            if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Explosion") or 
+               obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") or
+               obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight") then
+                task.spawn(function()
+                    task.wait(0.1)
+                    pcall(function() obj:Destroy() end)
+                end)
+            end
+            if obj:IsA("BloomEffect") or obj:IsA("BlurEffect") or obj:IsA("SunRaysEffect") or 
+               obj:IsA("Clouds") or obj:IsA("Atmosphere") then
+                pcall(function() obj:Destroy() end)
+            end
+            local name = obj.Name:lower()
+            if name:find("droppeditem") or name:find("effect") or name:find("glow") or 
+               name:find("tsunami") or name:find("spark") then
+                pcall(function() obj:Destroy() end)
+            end
+        end
+    end
+    workspace.DescendantAdded:Connect(KillRac)
+
+    -- [[ TẠO TAB (ĐÃ XOÁ ICON) ]] --
+
+    local MainTab = Window:CreateTab("Tự Động Câu Cá") -- Đã xoá ID Icon
+    MainTab:CreateToggle({ Name = "Bật Auto Fish", CurrentValue = false, Callback = function(Value) isActive = Value end })
+    MainTab:CreateSlider({
+       Name = "Phạm vi câu (Radius)",
+       Range = {0, 300},
+       Increment = 1,
+       Suffix = "m",
+       CurrentValue = 20,
+       Callback = function(Value) farmRadius = Value end,
+    })
+    MainTab:CreateInput({
+       Name = "Tốc Độ Farm (Lệnh/s)",
+       PlaceholderText = "10",
+       Callback = function(Text)
+          local num = tonumber(Text)
+          if num then farmSpeed = num end
+       end,
+    })
+
+    local ShopTab = Window:CreateTab("Cửa Hàng") -- Đã xoá ID Icon
+    ShopTab:CreateToggle({ Name = "Tự động bán tất cả cá", CurrentValue = false, Callback = function(Value) isAutoSellFishEnabled = Value end })
+    ShopTab:CreateInput({
+       Name = "Delay bán cá (giây)",
+       PlaceholderText = "2",
+       Callback = function(Text)
+          local num = tonumber(Text)
+          if num then sellFishDelay = num end
+       end,
+    })
+    ShopTab:CreateToggle({ Name = "SellAll Page", CurrentValue = false, Callback = function(Value) isSpamPageEnabled = Value end })
+
+    local BookTab = Window:CreateTab("Sách Phù Phép") -- Đã xoá ID Icon
+    BookTab:CreateToggle({ Name = "Tự động bán sách", CurrentValue = false, Callback = function(Value) isAutoSellBooksEnabled = Value end })
+    BookTab:CreateInput({
+       Name = "Delay bán sách (giây)",
+       PlaceholderText = "0.5",
+       Callback = function(Text)
+          local num = tonumber(Text)
+          if num then sellBookDelay = num end
+       end,
+    })
+    BookTab:CreateToggle({ Name = "SellAll Sách", CurrentValue = false, Callback = function(Value) isSpamBookEnabled = Value end })
+
+    local BoostTab = Window:CreateTab("Tối Ưu Giảm Giật") -- Đã xoá ID Icon
+    BoostTab:CreateToggle({
+       Name = "SIÊU TỐI ƯU (DỌN SẠCH 100%)",
+       CurrentValue = false,
+       Callback = function(Value)
+          CleaningEnabled = Value
+          if CleaningEnabled then
+             for _, obj in pairs(workspace:GetDescendants()) do KillRac(obj) end
+             Rayfield:Notify({Title = "Hệ Thống", Content = "Đã bật dọn dẹp tuyệt đối.", Duration = 3})
+          end
+       end,
+    })
+
+    BoostTab:CreateButton({
+       Name = "DỌN RÁC NGAY LẬP TỨC",
+       Callback = function()
+          local count = 0
+          for _, obj in pairs(workspace:GetDescendants()) do
+              if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Explosion") or obj.Name == "DroppedItem" or obj.Name == "Effect" then
+                  pcall(function() obj:Destroy() end)
+                  count = count + 1
+              end
+          end
+          Rayfield:Notify({Title = "Hệ Thống", Content = "Đã dọn sạch " .. count .. " vật thể!", Duration = 3})
+       end,
+    })
+
+    BoostTab:CreateToggle({
+       Name = "Ẩn Khung Chat",
+       CurrentValue = false,
+       Callback = function(Value)
+          game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.Chat, not Value)
+       end,
+    })
+
+    BoostTab:CreateToggle({
+       Name = "Ẩn Văn Bản & Trắng Màn Hình",
+       CurrentValue = false,
+       Callback = function(Value)
+          whiteFrame.Visible = Value
+          RunService:Set3dRenderingEnabled(not Value)
+          for _, v in pairs(game:GetDescendants()) do
+             if v:IsA("BillboardGui") or v:IsA("SurfaceGui") then v.Enabled = not Value end
+          end
+       end,
+    })
+
+    BoostTab:CreateButton({
+       Name = " XOÁ MAP + TẠO SÀN",
+       Callback = function()
+          local char = player.Character
+          local root = char and char:FindFirstChild("HumanoidRootPart")
+          if root then
+              local plate = Instance.new("Part", workspace)
+              plate.Name = "SafeFloor_V12"
+              plate.Size = Vector3.new(3000, 2, 3000)
+              plate.Position = root.Position - Vector3.new(0, 6, 0)
+              plate.Anchored = true
+              plate.BrickColor = BrickColor.new("Black")
+          end
+          for _, v in pairs(workspace:GetChildren()) do
+              if v ~= player.Character and v.Name ~= "SafeFloor_V12" and not v:IsA("Camera") then
+                  pcall(function() v:Destroy() end)
+              end
+          end
+       end,
+    })
+
+    BoostTab:CreateToggle({ Name = "Khoá 20 FPS", CurrentValue = false, Callback = function(Value) setfpscap(Value and 20 or 40) end })
+
+    -- [[ VÒNG LẶP LOGIC (BỌC PCALL TỪNG PHẦN) ]] --
+
+    task.spawn(function()
+        while true do
+            pcall(function()
+                if isSpamPageEnabled and sellRemote then
+                    for i = 1, 80 do
+                        if not isSpamPageEnabled then break end
+                        sellRemote:FireServer("Page", false)
+                        sellRemote:FireServer("Page", true)
+                        task.wait(0.01)
+                    end
+                end
+            end)
+            task.wait(0.45)
+        end
+    end)
+
+    task.spawn(function()
+        while true do
+            pcall(function()
+                if isSpamBookEnabled and enchantRemote then
+                    for i = 1, 100 do 
+                        if not isSpamBookEnabled then break end
+                        enchantRemote:FireServer(i, "Sell") 
+                        task.wait(0.01)
+                    end
+                end
+            end)
+            task.wait(0.03)
+        end
+    end)
+
+    task.spawn(function()
+        while true do
+            pcall(function()
+                if isAutoSellFishEnabled then
+                    for _, item in pairs(sellItems) do 
+                        if not isAutoSellFishEnabled then break end
+                        sellRemote:FireServer(item[1], item[2]) 
+                        task.wait(0.05)
+                    end
+                end
+            end)
+            task.wait(sellFishDelay)
+        end
+    end)
+
+    task.spawn(function()
+        while true do
+            pcall(function()
+                if isSpamBookEnabled and enchantRemote then
+                    enchantRemote:FireServer(1, "Sell")
+                    enchantRemote:FireServer(2, "Sell")
+                    enchantRemote:FireServer(3, "Sell")
+                    enchantRemote:FireServer(4, "Sell")
+                    enchantRemote:FireServer(5, "Sell")
+                    enchantRemote:FireServer(6, "Sell")
+                    enchantRemote:FireServer(7, "Sell")
+                    enchantRemote:FireServer(8, "Sell")
+                    enchantRemote:FireServer(9, "Sell")
+                    enchantRemote:FireServer(10, "Sell")
+                    enchantRemote:FireServer(11, "Sell")
+                    enchantRemote:FireServer(12, "Sell")
+                    enchantRemote:FireServer(13, "Sell")
+                    enchantRemote:FireServer(14, "Sell")
+                    enchantRemote:FireServer(15, "Sell")
+                    enchantRemote:FireServer(16, "Sell")
+                    enchantRemote:FireServer(17, "Sell")
+                    enchantRemote:FireServer(18, "Sell")
+                    enchantRemote:FireServer(19, "Sell")
+                    enchantRemote:FireServer(20, "Sell")
+                end
+            end)
+            task.wait(0.03)
+        end
+    end)
+
+    task.spawn(function()
+        while true do
+            pcall(function()
+                if isActive and fishCaughtRemote then
+                    local char = player.Character
+                    local root = char and char:FindFirstChild("HumanoidRootPart")
+                    if root then
+                        angle = angle + 0.7
+                        for i = 1, 100 do 
+                            local pos = root.Position + Vector3.new(math.sin(angle) * 3, 1, math.cos(angle) * farmRadius)
+                            fishCaughtRemote:FireServer(pos, -1) 
+                        end
+                    end
+                end
+            end)
+            task.wait(0.05)
+        end
+    end)
+
+    -- Chống Treo (Anti-AFK)
+    player.Idled:Connect(function()
+       pcall(function()
+           VirtualUser:CaptureController()
+           VirtualUser:ClickButton2(Vector2.new())
+       end)
+    end)
+
+    Rayfield:Notify({Title = "Hệ Thống", Content = "MDHubs đã khởi động xong!", Duration = 3})
+
+end)
